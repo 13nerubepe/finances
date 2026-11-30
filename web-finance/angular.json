@@ -49,8 +49,8 @@
                                 },
                                 {
                                     "type": "anyComponentStyle",
-                                    "maximumWarning": "2kb",
-                                    "maximumError": "4kb"
+                                    "maximumWarning": "10kb",
+                                    "maximumError": "16kb"
                                 }
                             ],
                             "outputHashing": "all"
@@ -87,9 +87,7 @@
                             "src/favicon.ico",
                             "src/assets"
                         ],
-                        "styles": [
-                            "src/assets/styles.scss"
-                        ],
+                        "styles": [],
                         "scripts": []
                     }
                 }

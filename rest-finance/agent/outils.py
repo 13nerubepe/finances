@@ -71,7 +71,7 @@ def indicateurs_du_jour(symbole: str, jour: str) -> str:
         pic = f"oui ({ligne.type_pic})" if ligne.type_pic else "oui"
     return (
         f"{actif.nom} ({actif.symbole}) le {ligne.date} : "
-        f"variationm: {_pourcent(ligne.rendement)} %,\n volatilité annualisée: {volatilite} %, "
+        f"variation : {_pourcent(ligne.rendement)} %,\n volatilité annualisée: {volatilite} %, "
         f"z-score: {_valeur(ligne.z)}, \nvolume anormal (z): {_valeur(ligne.z_volume)}, "
         f"gap d'ouverture: {_pourcent(ligne.gap)} %, \nbêta: {_valeur(ligne.beta)}, pic : {pic}."
     )

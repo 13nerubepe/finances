@@ -34,7 +34,9 @@ class ArticleViewSet(viewsets.ReadOnlyModelViewSet):
 
         theme = self.request.query_params.get("theme")
         if theme:
-            queryset = queryset.filter(themes__contains=[theme])
+            # Le filtre "contains" sur un JSONField n'existe pas sous SQLite : on filtre en Python.
+            ids = [article_id for article_id, themes in queryset.values_list("id", "themes") if theme in themes]
+            queryset = queryset.filter(id__in=ids)
 
         symbole = self.request.query_params.get("symbole")
         if symbole:

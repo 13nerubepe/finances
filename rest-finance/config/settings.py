@@ -21,12 +21,14 @@ load_dotenv(BASE_DIR / '.env', override=True)
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-rzquh*vl5_(1-@irlu1(+1jt%1ncg&%#y#gt3!49+x8*l-lwnl'
+# En production, définir SECRET_KEY, DEBUG=False et ALLOWED_HOSTS dans le fichier .env
+SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-rzquh*vl5_(1-@irlu1(+1jt%1ncg&%#y#gt3!49+x8*l-lwnl')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = os.getenv('DEBUG', 'True') == 'True'
 
-ALLOWED_HOSTS = []
+# Ex. : ALLOWED_HOSTS=api.mondomaine.com,localhost
+ALLOWED_HOSTS = [hote for hote in os.getenv('ALLOWED_HOSTS', '').split(',') if hote]
 
 
 # Application definition

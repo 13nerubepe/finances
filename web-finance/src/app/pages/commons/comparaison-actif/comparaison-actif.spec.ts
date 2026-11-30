@@ -1,17 +1,17 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
-import { ComparaisonActif } from './comparaison-actif';
+import { ComparaisonActifComponent } from './comparaison-actif';
 
-describe('ComparaisonActif', () => {
-    let component: ComparaisonActif;
-    let fixture: ComponentFixture<ComparaisonActif>;
+describe('ComparaisonActifComponent', () => {
+    let component: ComparaisonActifComponent;
+    let fixture: ComponentFixture<ComparaisonActifComponent>;
 
     beforeEach(async () => {
         await TestBed.configureTestingModule({
-            imports: [ComparaisonActif]
+            imports: [ComparaisonActifComponent]
         }).compileComponents();
 
-        fixture = TestBed.createComponent(ComparaisonActif);
+        fixture = TestBed.createComponent(ComparaisonActifComponent);
         component = fixture.componentInstance;
         await fixture.whenStable();
     });
