@@ -1,6 +1,6 @@
 # Mise en ligne de MEFA sur une seule machine (voir deploy/README.md).
-# Lancé par deploy/demarrer.sh, qui fournit DOMAIN, GOOGLE_API_KEY,
-# DJANGO_SECRET_KEY et POSTGRES_PASSWORD.
+# Lancé par deploy/demarrer.sh, qui fournit DOMAIN, CLAUDE_API_KEY (et, facultatifs,
+# ENPOINT et CLAUDE_MODELE), DJANGO_SECRET_KEY et POSTGRES_PASSWORD.
 name: mefa
 
 x-backend: &backend
@@ -8,7 +8,9 @@ x-backend: &backend
   image: mefa-api
   restart: unless-stopped
   environment:
-    GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+    CLAUDE_API_KEY: ${CLAUDE_API_KEY:-}
+    ENPOINT: ${ENPOINT:-}
+    CLAUDE_MODELE: ${CLAUDE_MODELE:-}
     DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
     DJANGO_DEBUG: "False"
     DJANGO_ALLOWED_HOSTS: ${DOMAIN:?},localhost,127.0.0.1,api

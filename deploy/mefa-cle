@@ -1,12 +1,17 @@
 #!/bin/bash
-# Saisit (ou remplace) la clé API du LLM, puis relance l'API et le planificateur.
-# La clé n'est ni affichée ni gardée dans l'historique du terminal.
+# Saisit (ou remplace) la clé de l'API Claude, et facultativement son adresse (ENPOINT),
+# puis relance l'API et le planificateur. La clé n'est ni affichée ni gardée dans l'historique.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
 
 SECRETS=/opt/mefa/secrets.env
 
-read -rsp "Colle la clé API Gemini (GOOGLE_API_KEY) puis appuie sur Entrée : " CLE
+definir() {  # definir NOM VALEUR : remplace la ligne NOM=... du fichier de secrets
+  sed -i "/^$1=/d" "$SECRETS"
+  echo "$1=$2" >> "$SECRETS"
+}
+
+read -rsp "Colle la clé de l'API Claude (CLAUDE_API_KEY) puis appuie sur Entrée : " CLE
 echo
 CLE=$(printf '%s' "$CLE" | tr -d '[:space:]')
 
@@ -19,10 +24,17 @@ if ! [[ "$CLE" =~ ^[A-Za-z0-9_.-]+$ ]]; then
   exit 1
 fi
 
+read -rp "Adresse de l'API (ENPOINT), facultative. Appuie sur Entrée pour l'adresse officielle d'Anthropic : " ADRESSE
+ADRESSE=$(printf '%s' "$ADRESSE" | tr -d '[:space:]')
+if [ -n "$ADRESSE" ] && ! [[ "$ADRESSE" =~ ^https://[^[:space:]\"]+$ ]]; then
+  echo "L'adresse doit commencer par https:// : rien n'a changé."
+  exit 1
+fi
+
 umask 077
 touch "$SECRETS"
-sed -i '/^GOOGLE_API_KEY=/d' "$SECRETS"
-echo "GOOGLE_API_KEY=$CLE" >> "$SECRETS"
+definir CLAUDE_API_KEY "$CLE"
+definir ENPOINT "$ADRESSE"
 unset CLE
 echo "Clé enregistrée. Redémarrage de l'application..."
 

@@ -13,7 +13,8 @@ SECRETS="$BASE/secrets.env"
 
 umask 077
 touch "$SECRETS"
-grep -q '^GOOGLE_API_KEY=' "$SECRETS" || echo "GOOGLE_API_KEY=" >> "$SECRETS"
+grep -q '^CLAUDE_API_KEY=' "$SECRETS" || echo "CLAUDE_API_KEY=" >> "$SECRETS"
+grep -q '^ENPOINT=' "$SECRETS" || echo "ENPOINT=" >> "$SECRETS"
 grep -q '^DJANGO_SECRET_KEY=' "$SECRETS" || echo "DJANGO_SECRET_KEY=$(openssl rand -hex 32)" >> "$SECRETS"
 grep -q '^POSTGRES_PASSWORD=' "$SECRETS" || echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> "$SECRETS"
 
@@ -30,7 +31,7 @@ cd "$APP/deploy"
 docker compose --env-file "$SECRETS" --env-file "$BASE/runtime.env" up -d --build --remove-orphans
 docker image prune -f >/dev/null 2>&1 || true
 
-if grep -q '^GOOGLE_API_KEY=.\+' "$SECRETS"; then
+if grep -q '^CLAUDE_API_KEY=.\+' "$SECRETS"; then
   echo "Clé API : renseignée."
 else
   echo "Clé API : absente. Lancez 'sudo mefa-cle' pour la saisir."
