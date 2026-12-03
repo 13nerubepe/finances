@@ -1,0 +1,24 @@
+{$DOMAIN} {
+	encode zstd gzip
+
+	# API Django, administration et documentation de l'API
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+	handle /admin/* {
+		reverse_proxy api:8000
+	}
+
+	# Fichiers statiques de Django (admin, Swagger)
+	handle /static/* {
+		root * /srv
+		file_server
+	}
+
+	# Interface Angular : toute autre adresse renvoie index.html
+	handle {
+		root * /srv/web
+		try_files {path} /index.html
+		file_server
+	}
+}

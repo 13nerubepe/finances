@@ -1,0 +1,6 @@
+#!/bin/bash
+# Affiche les journaux de l'application (Ctrl+C pour quitter).
+# Exemple : mefa-logs planificateur
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+cd /opt/mefa/app/deploy
+exec docker compose --env-file /opt/mefa/secrets.env --env-file /opt/mefa/runtime.env logs -f --tail 100 "$@"

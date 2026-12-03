@@ -1,0 +1,14 @@
+[Unit]
+Description=MEFA (Docker Compose)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/mefa/app/deploy/demarrer.sh
+TimeoutStartSec=1800
+
+[Install]
+WantedBy=multi-user.target
