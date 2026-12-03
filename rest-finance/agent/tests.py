@@ -9,6 +9,7 @@ from rest_framework.test import APITestCase
 
 from finance.models import User
 
+from .claude import CleClaudeAbsente
 from .models import Message
 
 REPONSE_FACTICE = {"reponse": "AAPL a chuté après ses résultats.", "sources": [{"titre": "T", "url": "u", "type": "actualite"}]}
@@ -107,17 +108,17 @@ class ExplicationPicTests(APITestCase):
     def demander(self, jour="2026-07-31"):
         return self.client.get(reverse("explication-pic", args=["AAPL", jour]))
 
-    @patch("agent.views.expliquer_pic", side_effect=ValueError("No API key was provided."))
-    def test_cle_google_absente_renvoie_503(self, _faux):
+    @patch("agent.views.expliquer_pic", side_effect=CleClaudeAbsente("Clé absente"))
+    def test_cle_claude_absente_renvoie_503(self, _faux):
         reponse = self.demander()
         self.assertEqual(reponse.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
-        self.assertIn("GOOGLE_API_KEY", reponse.data["detail"])
+        self.assertIn("CLAUDE_API_KEY", reponse.data["detail"])
 
-    @patch("agent.views.expliquer_pic", side_effect=RuntimeError("Réponse vide de Gemini"))
+    @patch("agent.views.expliquer_pic", side_effect=RuntimeError("Réponse vide de Claude"))
     def test_panne_de_l_ia_renvoie_un_message_simple(self, _faux):
         reponse = self.demander()
         self.assertEqual(reponse.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
-        self.assertNotIn("Gemini", reponse.data["detail"])
+        self.assertNotIn("Claude", reponse.data["detail"])
 
     def test_jour_sans_indicateur_renvoie_404(self):
         self.assertEqual(self.demander("2026-07-30").status_code, status.HTTP_404_NOT_FOUND)

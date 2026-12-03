@@ -410,7 +410,7 @@ export function analyseEnTexte(a: AnalyseCroisee): string {
 /* --------------------------------- Service -------------------------------- */
 
 export interface OptionsAnalyse {
-    /** Demande aussi l'explication rédigée par l'IA (appel à Gemini, plus lent). */
+    /** Demande aussi l'explication rédigée par l'IA (appel à Claude, plus lent). */
     avecExplicationIA?: boolean;
 }
 

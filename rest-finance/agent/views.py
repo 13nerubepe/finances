@@ -1,8 +1,8 @@
 import logging
 from datetime import date
 
+import anthropic
 from drf_spectacular.utils import extend_schema
-from google.genai import errors
 from rest_framework import generics, status
 from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 
 from marches.models import IndicateurJournalier
 
+from .claude import CleClaudeAbsente
 from .graphe import decrire_portefeuilles, repondre
 from .memoire import contexte_conversation
 from .models import Message
@@ -40,12 +41,12 @@ class ExplicationPicView(APIView):
         pic = get_object_or_404(IndicateurJournalier, actif__symbole=symbole.upper(), date=jour)
         try:
             explication = expliquer_pic(pic)
-        except errors.APIError:
+        except anthropic.APIError:  # quota, réseau, clé refusée...
             logger.exception("Explication de %s du %s impossible", symbole, jour)
             return Response({"detail": MESSAGE_IA_INDISPONIBLE}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
-        except ValueError:  # clé GOOGLE_API_KEY absente : le client Gemini refuse de démarrer
+        except CleClaudeAbsente:
             return Response(
-                {"detail": "Clé GOOGLE_API_KEY absente : renseignez-la dans rest-finance/.env (voir .env.example)."},
+                {"detail": "Clé CLAUDE_API_KEY absente : renseignez-la dans rest-finance/.env (voir .env.example)."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         except Exception:  # réseau, réponse vide... : détail dans les logs, message simple au front
@@ -80,7 +81,7 @@ class QuestionAssistantView(APIView):
                 decrire_portefeuilles(request.user),
                 resume,
             )
-        except Exception:  # quota Gemini, réseau, clé absente... : détail dans les logs, message simple au front
+        except Exception:  # quota Claude, réseau, clé absente... : détail dans les logs, message simple au front
             logger.exception("Réponse de l'assistant impossible")
             return Response({"detail": MESSAGE_IA_INDISPONIBLE}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 

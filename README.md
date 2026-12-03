@@ -9,7 +9,7 @@ Projet 2 du catalogue « Développement Web en Python » (Master 2 Data Science)
 - **Backend :** Django 6.1 + Django REST Framework, authentification JWT, documentation OpenAPI.
 - **Frontend :** Angular 21 + PrimeNG 21, graphiques TradingView Lightweight Charts.
 - **Données :** Yahoo Finance (`yfinance`), flux RSS financiers (`feedparser`).
-- **Agent :** LangChain (`create_agent`, sur LangGraph) + Google Gemini (`gemini-2.5-flash`).
+- **Agent :** LangChain (`create_agent`, sur LangGraph) + Claude d'Anthropic (`claude-sonnet-5-5`).
 - **Base :** SQLite par défaut, PostgreSQL recommandé (voir [PostgreSQL](#postgresql)).
 
 ---
@@ -41,7 +41,7 @@ Projet 2 du catalogue « Développement Web en Python » (Master 2 Data Science)
 | Comparaison entre actifs | Base 100, performances, volatilité, écart à la référence, sens d'évolution |
 | Corrélations (et covariances) | Matrice de corrélation et de covariance des rendements |
 | Mouvements inhabituels | Pics détectés par score Z, marqueurs sur le graphique, notifications |
-| Agent : explication d'un pic avec les actualités (RSS) | Articles de la période via le flux RSS de Google News, puis explication sourcée par Gemini |
+| Agent : explication d'un pic avec les actualités (RSS) | Articles de la période via le flux RSS de Google News, puis explication sourcée par Claude |
 
 Autres écrans : tableau de bord, liste et recherche des actifs, listes d'actifs personnelles (« Mes actifs »),
 actualités RSS, assistant conversationnel, inscription, connexion et profil.
@@ -82,7 +82,7 @@ flowchart LR
 
     SY -- "yfinance" --> YF[(Yahoo Finance)]
     SY -- "feedparser" --> RSS[(Flux RSS<br/>Yahoo Finance, Google News)]
-    AG -- "LLM + recherche web" --> GM[(Google Gemini)]
+    AG -- "LLM + recherche web" --> GM[(Claude — Anthropic)]
 ```
 
 ### Applications Django (`rest-finance/`)
@@ -93,7 +93,7 @@ flowchart LR
 | `finance` | Utilisateur personnalisé, authentification JWT (inscription, connexion, jeton de rafraîchissement en cookie, profil, mot de passe), listes d'actifs de l'utilisateur |
 | `marches` | Actifs, cours horaires et journaliers, calculs de volatilité (`indicateurs.py`), indicateurs journaliers et pics (`journalier.py`), corrélations |
 | `actualites` | Sources RSS, collecte des articles (`services/rss_collector.py`), rattachement des articles aux pics |
-| `agent` | Explication des pics par Gemini, agent conversationnel LangChain avec ses outils, mémoire des échanges |
+| `agent` | Explication des pics par Claude, agent conversationnel LangChain avec ses outils, mémoire des échanges |
 | `synchronisation` | Import Yahoo Finance et planificateur des tâches périodiques |
 
 ### Flux des données
@@ -102,7 +102,7 @@ flowchart LR
 2. **Calcul :** `calculer_indicateurs` calcule pour chaque jour le rendement, la volatilité, le score Z, le volume anormal,
    le gap d'ouverture et le bêta, puis marque les pics (systémiques ou spécifiques).
 3. **Contexte :** `collecter_articles_pics` cherche sur Google News (RSS) les articles publiés autour de chaque pic.
-4. **Explication :** l'agent combine les indicateurs et les articles, et Gemini rédige une explication plausible avec ses sources.
+4. **Explication :** l'agent combine les indicateurs et les articles, et Claude rédige une explication plausible avec ses sources.
 5. **Affichage :** Angular interroge l'API ; l'utilisateur peut cliquer sur un point du graphique pour obtenir l'explication
    ou interroger l'assistant.
 
@@ -117,7 +117,7 @@ Le dossier `diagramme/` contient le diagramme de cas d'utilisation.
 - Python **3.12 ou plus** (exigé par Django 6.1)
 - Node.js **20.19 ou plus** (ou 22.12+), avec npm
 - Optionnel : PostgreSQL 15 ou plus (minimum de Django 6.1)
-- Une clé Gemini gratuite pour l'agent : <https://aistudio.google.com/apikey>
+- Une clé de l'API Claude pour l'agent : <https://platform.claude.com/settings/keys>
 
 ### 1. Backend
 
@@ -129,11 +129,13 @@ pip install -r requirements.txt
 cp .env.example .env        # Windows : copy .env.example .env
 ```
 
-Renseignez au minimum `GOOGLE_API_KEY` dans `.env`. Les autres variables sont décrites dans `.env.example` :
+Renseignez au minimum `CLAUDE_API_KEY` dans `.env`. Les autres variables sont décrites dans `.env.example` :
 
 | Variable | Rôle | Par défaut |
 |---|---|---|
-| `GOOGLE_API_KEY` | Clé Gemini de l'agent IA | — (l'agent répond « indisponible » sans elle) |
+| `CLAUDE_API_KEY` | Clé de l'API Claude pour l'agent IA | — (l'agent répond « indisponible » sans elle) |
+| `ENPOINT` | Adresse de l'API Claude (passerelle, proxy…) | Vide : adresse officielle d'Anthropic |
+| `CLAUDE_MODELE` | Modèle Claude utilisé (sur Microsoft Foundry : nom du déploiement) | `claude-sonnet-5-5` |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT` | Connexion PostgreSQL | SQLite si `POSTGRES_DB` est vide |
 | `DJANGO_SECRET_KEY` | Clé secrète en production | Clé de développement |
 | `DJANGO_DEBUG` | Mode debug | `True` |
@@ -270,7 +272,7 @@ Toutes les routes, sauf l'inscription et la connexion, exigent un jeton JWT (`Au
 Deux usages, dans l'application `agent` :
 
 1. **Explication d'un pic** (`ExplicationPicView`) : à partir des indicateurs du jour et des articles RSS de la période,
-   Gemini rédige une explication en cinq phrases au plus, avec ses sources. Elle est enregistrée en base et réutilisée.
+   Claude rédige une explication en cinq phrases au plus, avec ses sources. Elle est enregistrée en base et réutilisée.
 2. **Assistant conversationnel** (`graphe.py`) : un agent LangChain qui choisit et appelle ses outils (`outils.py`) :
 
 | Outil | Rôle |
@@ -293,7 +295,7 @@ navigateur par `AnalyseCroiseeService` (`web-finance/src/app/pages/service/servi
 route dédiée : il lit les routes existantes (actif, volatilité de l'actif et de son indice, pics journaliers,
 corrélations, actualités, listes de l'utilisateur) puis `croiserInformations()` en déduit le mouvement du jour et son
 score Z, le régime de volatilité, le lien avec le marché, les actifs liés ou diversifiants, les articles de la période,
-l'exposition des listes, un niveau de risque et des conseils de lecture du risque. L'explication de Gemini peut y être
+l'exposition des listes, un niveau de risque et des conseils de lecture du risque. L'explication de Claude peut y être
 ajoutée, et l'analyse peut être transmise à l'assistant pour l'approfondir.
 
 ---
@@ -324,7 +326,7 @@ Ils passent sur SQLite et sur PostgreSQL.
 │   ├── finance/                Comptes et listes d'actifs
 │   ├── marches/                Actifs, cours, indicateurs, pics
 │   ├── actualites/             Sources et articles RSS
-│   ├── agent/                  Agent IA (Gemini, LangChain)
+│   ├── agent/                  Agent IA (Claude, LangChain)
 │   ├── synchronisation/        Import Yahoo Finance et planificateur
 │   ├── requirements.txt
 │   └── .env.example

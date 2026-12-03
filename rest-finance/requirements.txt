@@ -10,9 +10,9 @@ pandas==3.0.6
 yfinance==1.7.0
 feedparser==6.0.14
 APScheduler==3.11.3
-google-genai==2.31.0
+anthropic==2.16.0
 langgraph==1.2.19
-langchain-google-genai==4.4.3
+langchain-anthropic==1.8.0
 langchain==1.4.9
 psycopg[binary]==3.3.8
 

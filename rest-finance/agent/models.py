@@ -2,7 +2,7 @@ from django.db import models
 
 
 class Explication(models.Model):
-    """Explication d'un pic journalier, générée une seule fois par Gemini puis réutilisée (cache)."""
+    """Explication d'un pic journalier, générée une seule fois par Claude puis réutilisée (cache)."""
 
     pic = models.OneToOneField(
         "marches.IndicateurJournalier",

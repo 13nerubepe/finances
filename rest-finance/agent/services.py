@@ -1,15 +1,15 @@
 import math
 
-from google import genai
-from google.genai import types
 from marches.models import IndicateurJournalier
 
+from .claude import MAX_TOKENS, MODELE, client, texte_reponse
 from .models import Explication
 from actualites.services.rss_collector import collecter_pour_pic
 
-
-MODELE = "gemini-2.5-flash"
-recherche_google = types.Tool(google_search=types.GoogleSearch())
+# Recherche web exécutée côté serveur : complète les articles RSS.
+# Version de base de l'outil : la seule disponible sur Microsoft Foundry (hébergé sur Azure), valable partout.
+RECHERCHE_WEB = {"type": "web_search_20250305", "name": "web_search", "max_uses": 3}
+MAX_REPRISES = 3  # reprises d'un tour mis en pause par la recherche web (stop_reason "pause_turn")
 
 TYPES_PIC = {
     "specifique": "propre à l'actif : le mouvement du marché ne l'explique pas",
@@ -27,7 +27,7 @@ def articles_du_pic(pic):
         try:
             collecter_pour_pic(pic)
         except OSError:
-            pass  # Google News indisponible : Gemini complétera avec sa recherche web
+            pass  # Google News indisponible : Claude complétera avec sa recherche web
     return pic.articles.select_related("source")[:10]
 
 def construire_prompt(pic, articles):
@@ -68,34 +68,44 @@ def construire_prompt(pic, articles):
     return "\n".join(lignes)
 
 
-def extraire_sources(reponse):
-    """Liste des pages web utilisées par la recherche Google de Gemini."""
+def extraire_sources(contenu):
+    """Pages web citées par Claude dans sa réponse (citations de la recherche web)."""
     sources = []
-    if not reponse.candidates:
-        return sources
-    metadonnees = reponse.candidates[0].grounding_metadata
-    if metadonnees and metadonnees.grounding_chunks:
-        for morceau in metadonnees.grounding_chunks:
-            if morceau.web:
-                sources.append({"titre": morceau.web.title, "url": morceau.web.uri})
+    for bloc in contenu:
+        for citation in getattr(bloc, "citations", None) or []:
+            url = getattr(citation, "url", None)
+            if url and url not in [s["url"] for s in sources]:
+                sources.append({"titre": getattr(citation, "title", None) or url, "url": url})
     return sources
 
 
+def demander_a_claude(prompt):
+    """Envoie le prompt avec la recherche web ; reprend le tour si le serveur l'a mis en pause."""
+    messages = [{"role": "user", "content": prompt}]
+    claude = client()
+    for _ in range(MAX_REPRISES + 1):
+        reponse = claude.messages.create(
+            model=MODELE, max_tokens=MAX_TOKENS, tools=[RECHERCHE_WEB], messages=messages
+        )
+        if reponse.stop_reason != "pause_turn":
+            return reponse
+        messages = [messages[0], {"role": "assistant", "content": reponse.content}]
+    return reponse
+
+
 def expliquer_pic(pic):
-    """Renvoie l'explication du pic : lue en base si elle existe, sinon demandée à Gemini puis enregistrée."""
+    """Renvoie l'explication du pic : lue en base si elle existe, sinon demandée à Claude puis enregistrée."""
     deja_faite = Explication.objects.filter(pic=pic).first()
     if deja_faite:
         return deja_faite
 
     articles = list(articles_du_pic(pic))
-    client = genai.Client()
-    reponse = client.models.generate_content(
-        model=MODELE,
-        contents=construire_prompt(pic, articles),
-        config=types.GenerateContentConfig(tools=[recherche_google]),
-    )
-    texte = (reponse.text or "").strip()
-    if not texte:  # réponse bloquée ou vide : on n'enregistre rien, l'appel pourra être retenté
-        raise RuntimeError(f"Réponse vide de Gemini pour {pic.actif.symbole} le {pic.date}")
-    sources = [{"titre": a.titre, "url": a.lien} for a in articles] + extraire_sources(reponse)
+    reponse = demander_a_claude(construire_prompt(pic, articles))
+    texte = texte_reponse(reponse)
+    if not texte:  # réponse vide : on n'enregistre rien, l'appel pourra être retenté
+        raise RuntimeError(f"Réponse vide de Claude pour {pic.actif.symbole} le {pic.date}")
+    sources = [{"titre": a.titre, "url": a.lien} for a in articles]
+    for source in extraire_sources(reponse.content):
+        if source["url"] not in [s["url"] for s in sources]:
+            sources.append(source)
     return Explication.objects.create(pic=pic, texte=texte, sources=sources, modele=MODELE)

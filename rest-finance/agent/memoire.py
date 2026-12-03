@@ -1,9 +1,7 @@
 """Mémoire de l'assistant : un résumé glissant des anciens messages + les messages récents mot pour mot."""
 
-from google import genai
-
+from .claude import MAX_TOKENS, MODELE, client, texte_reponse
 from .models import Message, Resume
-from .services import MODELE
 
 TAILLE_FENETRE = 10  # messages récents toujours envoyés tels quels à l'agent
 SEUIL_RESUME = 20    # à 20 messages non résumés, on résume les plus anciens pour n'en garder que 10
@@ -23,14 +21,17 @@ Messages à intégrer :
 
 
 def resumer(ancien_resume, messages):
-    """Demande à Gemini un nouveau résumé qui intègre l'ancien et les messages donnés."""
+    """Demande à Claude un nouveau résumé qui intègre l'ancien et les messages donnés."""
     texte_messages = "\n".join(f"{m.role} : {m.contenu}" for m in messages)
-    client = genai.Client()
-    reponse = client.models.generate_content(
+    reponse = client().messages.create(
         model=MODELE,
-        contents=CONSIGNES_RESUME.format(resume=ancien_resume or "(aucun)", messages=texte_messages),
+        max_tokens=MAX_TOKENS,
+        messages=[{
+            "role": "user",
+            "content": CONSIGNES_RESUME.format(resume=ancien_resume or "(aucun)", messages=texte_messages),
+        }],
     )
-    return reponse.text
+    return texte_reponse(reponse)
 
 
 def contexte_conversation(utilisateur):

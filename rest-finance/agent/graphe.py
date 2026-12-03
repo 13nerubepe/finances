@@ -1,13 +1,11 @@
-"""L'agent conversationnel : Gemini choisit et appelle nos outils pour répondre."""
+"""L'agent conversationnel : Claude choisit et appelle nos outils pour répondre."""
 
 from datetime import date
 
 from langchain.agents import create_agent
-from langchain_google_genai import ChatGoogleGenerativeAI
-
+from .claude import modele_langchain
 from .models import Explication
 from .outils import OUTILS
-from .services import MODELE
 
 CONSIGNES = """Tu es l'assistant d'analyse de volatilité de l'application MEFA. Nous sommes le {aujourdhui}.
 
@@ -81,12 +79,12 @@ def repondre(question, historique=(), portefeuilles="aucun portefeuille", resume
     )
 
     agent = create_agent(
-        ChatGoogleGenerativeAI(model=MODELE, temperature=0.2),
+        modele_langchain(),
         OUTILS,
         system_prompt=consignes,
     )
     messages = list(historique) + [("user", question)]
-    resultat = agent.invoke({"messages": messages}, config={"recursion_limit": 5}) #Recursion limit a 5 car on consomme tres vite les quota de Gemini
+    resultat = agent.invoke({"messages": messages}, config={"recursion_limit": 5})  # limite basse : peu d'appels d'outils, donc peu de jetons consommés
     return {
         "reponse": resultat["messages"][-1].text,
         "sources": sources_utilisees(resultat["messages"]),
