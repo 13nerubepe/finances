@@ -1,0 +1,80 @@
+# Mise en ligne de MEFA sur une seule machine (voir deploy/README.md).
+# Lancé par deploy/demarrer.sh, qui fournit DOMAIN, GOOGLE_API_KEY,
+# DJANGO_SECRET_KEY et POSTGRES_PASSWORD.
+name: mefa
+
+x-backend: &backend
+  build: ../rest-finance
+  image: mefa-api
+  restart: unless-stopped
+  environment:
+    GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+    DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
+    DJANGO_DEBUG: "False"
+    DJANGO_ALLOWED_HOSTS: ${DOMAIN:?},localhost,127.0.0.1,api
+    POSTGRES_DB: mefa
+    POSTGRES_USER: mefa
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    POSTGRES_HOST: db
+    POSTGRES_PORT: "5432"
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mefa
+      POSTGRES_USER: mefa
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mefa -d mefa"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    <<: *backend
+    volumes:
+      - static:/app/staticfiles
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/admin/login/', timeout=5)"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+
+  planificateur:
+    <<: *backend
+    command: ["python", "manage.py", "lancer_planificateur"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  web:
+    build: ../web-finance
+    image: mefa-web
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - static:/srv/static:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  static:
+  caddy_data:
+  caddy_config:

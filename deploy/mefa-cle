@@ -1,0 +1,29 @@
+#!/bin/bash
+# Saisit (ou remplace) la clé API du LLM, puis relance l'API et le planificateur.
+# La clé n'est ni affichée ni gardée dans l'historique du terminal.
+set -euo pipefail
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+
+SECRETS=/opt/mefa/secrets.env
+
+read -rsp "Colle la clé API Gemini (GOOGLE_API_KEY) puis appuie sur Entrée : " CLE
+echo
+CLE=$(printf '%s' "$CLE" | tr -d '[:space:]')
+
+if [ -z "$CLE" ]; then
+  echo "Aucune clé saisie : rien n'a changé."
+  exit 1
+fi
+if ! [[ "$CLE" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+  echo "Cette clé contient des caractères inattendus : rien n'a changé."
+  exit 1
+fi
+
+umask 077
+touch "$SECRETS"
+sed -i '/^GOOGLE_API_KEY=/d' "$SECRETS"
+echo "GOOGLE_API_KEY=$CLE" >> "$SECRETS"
+unset CLE
+echo "Clé enregistrée. Redémarrage de l'application..."
+
+/opt/mefa/app/deploy/demarrer.sh
