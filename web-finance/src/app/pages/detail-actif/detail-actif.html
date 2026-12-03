@@ -28,6 +28,8 @@
                     {{ formaterVariation(var24h(actif)) }}
                     <small>24h</small>
                 </span>
+                <p-button label="Analyse croisée" icon="pi pi-chart-scatter" size="small" [outlined]="true" styleClass="ml-3"
+                          pTooltip="Volatilité, pics, marché, corrélations, actualités et vos listes" (onClick)="ouvrirAnalyse()" />
             </div>
         } @else if (!loading) {
             <p class="tv-muet">Aucun actif à afficher.</p>
@@ -47,11 +49,17 @@
             <div class="tv-outils">
                 <div class="tv-groupe" role="group" aria-label="Période">
                     @for (p of periodes; track p.value) {
-                        <button type="button" class="tv-bouton" [class.actif]="periode === p.value"
-                                [attr.aria-pressed]="periode === p.value" (click)="changerPeriode(p.value)">
+                        <button type="button" class="tv-bouton" [class.actif]="!plageDates && periode === p.value"
+                                [attr.aria-pressed]="!plageDates && periode === p.value" (click)="changerPeriode(p.value)">
                             {{ p.label }}
                         </button>
                     }
+                    <button type="button" class="tv-bouton" [class.actif]="!!plageDates || saisieDates"
+                            [attr.aria-pressed]="!!plageDates" [attr.aria-expanded]="saisieDates"
+                            title="Choisir des dates précises" (click)="basculerSaisieDates()">
+                        <i class="pi pi-calendar text-xs" aria-hidden="true"></i>
+                        {{ plageDates ? periodeLabel : 'Dates' }}
+                    </button>
                 </div>
 
                 <span class="tv-separateur"></span>
@@ -87,6 +95,24 @@
                     </button>
                 </div>
             </div>
+
+            @if (saisieDates) {
+                <form class="flex flex-wrap items-end gap-3 border-b border-surface px-3 py-3" (ngSubmit)="appliquerDates()" aria-label="Choisir des dates précises">
+                    <label class="flex flex-col gap-1 text-xs text-muted-color" for="date-debut">
+                        Du
+                        <input pInputText id="date-debut" name="debut" type="date" [(ngModel)]="dateDebutSaisie" [max]="dateFinSaisie || aujourdhui" class="!py-1 text-sm" />
+                    </label>
+                    <label class="flex flex-col gap-1 text-xs text-muted-color" for="date-fin">
+                        Au
+                        <input pInputText id="date-fin" name="fin" type="date" [(ngModel)]="dateFinSaisie" [min]="dateDebutSaisie" [max]="aujourdhui" class="!py-1 text-sm" />
+                    </label>
+                    <p-button type="submit" label="Afficher" icon="pi pi-check" size="small" />
+                    <p-button label="Annuler" severity="secondary" [text]="true" size="small" (onClick)="saisieDates = false" />
+                    @if (erreurDates) {
+                        <p class="m-0 w-full text-sm text-red-500" role="alert">{{ erreurDates }}</p>
+                    }
+                </form>
+            }
 
             <!-- Sélection des actifs à comparer -->
             <div class="tv-comparaison">
@@ -250,13 +276,13 @@
                         </div>
                         <div>
                             <dt>Volatilité</dt>
-                            <dd>{{ volatilite(actif) !== null ? formaterPrix(volatilite(actif)) + ' %' : '—' }}</dd>
+                            <dd>{{ formaterPourcent(volatilite(actif)) }}</dd>
                         </div>
                         <div>
                             <dt>Amplitude</dt>
                             @let haut = statsActif(actif).haut;
                             @let bas = statsActif(actif).bas;
-                            <dd>{{ haut !== null && bas !== null && bas > 0 ? formaterPrix((haut! / bas! - 1) * 100) + ' %' : '—' }}</dd>
+                            <dd>{{ haut !== null && bas !== null && bas > 0 ? formaterPourcent((haut! / bas! - 1) * 100) : '—' }}</dd>
                         </div>
                         <div>
                             <dt>Ouverture</dt>
@@ -292,7 +318,7 @@
                     <span>Actif le plus volatil ({{ periodeLabel }})</span>
                     <strong>
                         {{ plusVolatil.nom }}
-                        <em class="tv-orange">{{ formaterPrix(volatilite(plusVolatil)) }} %</em>
+                        <em class="tv-orange">{{ formaterPourcent(volatilite(plusVolatil)) }}</em>
                     </strong>
                 </div>
             </div>
@@ -326,7 +352,7 @@
         </div>
 
         @if (vueTableau === 'historique') {
-            <h2>Historique {{ reference ? 'de ' + reference?.symbole : '' }} ({{ periodeLabel }})</h2>
+            <h2>Historique {{ reference ? 'de ' + reference.symbole : '' }} ({{ periodeLabel }})</h2>
 
             <p-table [value]="lignesHistorique()" [loading]="loading" size="small" [paginator]="true" [rows]="10"
                      [tableStyle]="{ 'min-width': '42rem' }">
@@ -405,7 +431,7 @@
                         </td>
 
                         <td class="text-right tv-chiffre">
-                            {{ volatilite(a) !== null ? formaterPrix(volatilite(a)) + ' %' : '—' }}
+                            {{ formaterPourcent(volatilite(a)) }}
                         </td>
 
                         <td class="text-right font-medium tv-chiffre"
@@ -465,7 +491,7 @@
 
 <!-- Explication d'un pic, ouverte par un clic sur le graphique -->
 <p-dialog
-    [header]="(fenetreAvecPic ? 'Pic de ' : 'Cours de ') + fenetreSymbole + ' du ' + (fenetreJour | date: 'dd/MM/yyyy')"
+    [header]="(fenetreAvecPic ? 'Pic de ' : 'Cours de ') + fenetreSymbole + ' du ' + (fenetreJour | date: 'dd/MM/yyyy') + (fenetreMoment ? ' à ' + (fenetreMoment | date: 'HH:mm' : 'UTC') + ' UTC' : '')"
     [(visible)]="fenetreVisible"
     [modal]="true"
     [draggable]="false"
@@ -473,11 +499,21 @@
     [style]="{ width: '36rem' }"
     [breakpoints]="{ '640px': '92vw' }">
     <div aria-live="polite">
+        @if (fenetreBougie) {
+            <p class="m-0 mb-3 text-sm text-muted-color">
+                Bougie cliquée : ouverture {{ formaterPrix(fenetreBougie.ouverture) }}, clôture {{ formaterPrix(fenetreBougie.cloture) }}
+                @if (fenetreBougie.variation !== null) {
+                    · <span [ngClass]="classeVariation(fenetreBougie.variation)">{{ formaterVariation(fenetreBougie.variation) }}</span> par rapport à la bougie précédente
+                }
+            </p>
+        }
         @if (explicationEnCours) {
             <p class="m-0"><i class="pi pi-spin pi-spinner mr-2"></i>L'agent analyse ce jour et les actualités de la période…</p>
         } @else if (explicationErreur) {
             <p class="m-0 mb-3 text-red-500" role="alert">{{ explicationErreur }}</p>
-            <p-button label="Réessayer" icon="pi pi-refresh" severity="secondary" [outlined]="true" size="small" (onClick)="demanderExplication()" />
+            @if (!erreurSansReessai) {
+                <p-button label="Réessayer" icon="pi pi-refresh" severity="secondary" [outlined]="true" size="small" (onClick)="demanderExplication()" />
+            }
         } @else if (explication) {
             <p class="m-0 mb-3 whitespace-pre-line leading-relaxed">{{ explication.texte }}</p>
 
@@ -488,10 +524,10 @@
             <h3 class="m-0 mb-1 text-sm font-semibold">Sources</h3>
             @if (sourcesExplication.length) {
                 <ul class="m-0 mb-3 pl-5 text-sm break-words">
-                    @for (s of sourcesExplication; track s.texte) {
+                    @for (s of sourcesExplication; track $index) {
                         <li>
-                            @if (s.lien) {
-                                <a [href]="s.texte" target="_blank" rel="noopener noreferrer">{{ s.texte }}</a>
+                            @if (s.url) {
+                                <a [href]="s.url" target="_blank" rel="noopener noreferrer">{{ s.texte }}</a>
                             } @else {
                                 {{ s.texte }}
                             }
@@ -504,5 +540,23 @@
 
             <p class="m-0 text-xs text-muted-color">Explication plausible générée par {{ explication.modele }}, à vérifier avec les sources.</p>
         }
+
+        @if (!explicationEnCours) {
+            <div class="mt-4 flex flex-col gap-2 border-t border-surface pt-4">
+                <p class="m-0 text-sm text-muted-color">
+                    {{ fenetreMoment ? "L'explication porte sur la journée entière." : '' }}
+                    L'assistant peut analyser ce moment précis et vous conseiller.
+                </p>
+                <div class="flex flex-wrap gap-2">
+                    <p-button label="Analyse croisée de ce jour" icon="pi pi-chart-scatter" severity="secondary" [outlined]="true" size="small" (onClick)="ouvrirAnalyse(fenetreJour)" />
+                    <p-button label="Demander à l'assistant" icon="pi pi-comments" size="small" (onClick)="demanderAssistant()" />
+                </div>
+            </div>
+        }
     </div>
 </p-dialog>
+
+<!-- Analyse croisée d'un jour, calculée dans le navigateur à partir des routes existantes -->
+@if (analyseSymbole) {
+    <app-analyse-croisee [symbole]="analyseSymbole" [jour]="analyseJour" [(visible)]="analyseVisible" />
+}

@@ -1,4 +1,3 @@
-from django.shortcuts import render
 
 # Create your views here.
 from datetime import timedelta
@@ -16,8 +15,8 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
 from . import indicateurs
-from .filters import CoursFilter
-from .models import Actif, CoursHistorique
+from .filters import CoursFilter, PicJournalierFilter
+from .models import Actif, CoursHistorique, CoursJournalier, IndicateurJournalier
 from .pagination import PaginationCours
 from .serializers import (
     ActifSerializer,
@@ -28,6 +27,7 @@ from .serializers import (
     ParametresVolatiliteSerializer,
     PicsReponseSerializer,
     VolatiliteReponseSerializer,
+    PicJournalierSerializer
 )
 
 PERIODE_PAR_DEFAUT = timedelta(days=7)
@@ -86,14 +86,19 @@ class ActifViewSet(ReadOnlyModelViewSet):
             .filter(actif=OuterRef("pk"))
             .order_by("-horodatage")
         )
+        # Repli : un actif sans cours horaires (import récent, horaire en échec) garde un prix
+        # grâce à ses deux dernières clôtures journalières.
+        derniers_jours = (
+            CoursJournalier.objects
+            .filter(actif=OuterRef("pk"))
+            .order_by("-date")
+        )
 
         return Actif.objects.annotate(
-            prix_actuel_db=Subquery(
-                dernieres_bougies.values("close")[:1]
-            ),
-            prix_precedent_db=Subquery(
-                dernieres_bougies.values("close")[1:2]
-            ),
+            prix_actuel_db=Subquery(dernieres_bougies.values("close")[:1]),
+            prix_precedent_db=Subquery(dernieres_bougies.values("close")[1:2]),
+            cloture_jour_db=Subquery(derniers_jours.values("close")[:1]),
+            cloture_veille_db=Subquery(derniers_jours.values("close")[1:2]),
         )
 
     def get_object(self):
@@ -198,4 +203,19 @@ class CorrelationsView(APIView):
                 "correlations": correlations,
                 "observations": observations,
             }
+        )
+class PicsJournaliersView(generics.ListAPIView):
+    """Pics de volatilité journaliers (|z| > SEUIL_PIC), les plus récents d'abord.
+    Ce sont les pics qu'explique l'assistant IA."""
+
+    serializer_class = PicJournalierSerializer
+    filter_backends = [DjangoFilterBackend]
+    filterset_class = PicJournalierFilter
+    pagination_class = None  # quelques dizaines de pics par an et par actif
+
+    def get_queryset(self):
+        return (
+            IndicateurJournalier.objects.filter(est_pic=True)
+            .select_related("actif", "explication")
+            .order_by("-date", "actif__symbole")
         )

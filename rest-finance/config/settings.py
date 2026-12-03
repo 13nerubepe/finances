@@ -9,6 +9,7 @@ https://docs.djangoproject.com/en/6.1/topics/settings/
 For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
+
 import os
 from pathlib import Path
 from dotenv import load_dotenv
@@ -21,14 +22,15 @@ load_dotenv(BASE_DIR / '.env', override=True)
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-# En production, définir SECRET_KEY, DEBUG=False et ALLOWED_HOSTS dans le fichier .env
-SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-rzquh*vl5_(1-@irlu1(+1jt%1ncg&%#y#gt3!49+x8*l-lwnl')
+SECRET_KEY = os.getenv(
+    'DJANGO_SECRET_KEY',
+    'django-insecure-rzquh*vl5_(1-@irlu1(+1jt%1ncg&%#y#gt3!49+x8*l-lwnl',  # clé de développement uniquement
+)
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv('DEBUG', 'True') == 'True'
+DEBUG = os.getenv('DJANGO_DEBUG', 'True').lower() in ('1', 'true', 'yes')
 
-# Ex. : ALLOWED_HOSTS=api.mondomaine.com,localhost
-ALLOWED_HOSTS = [hote for hote in os.getenv('ALLOWED_HOSTS', '').split(',') if hote]
+ALLOWED_HOSTS = [h.strip() for h in os.getenv('DJANGO_ALLOWED_HOSTS', '').split(',') if h.strip()]
 
 
 # Application definition
@@ -122,15 +124,17 @@ WSGI_APPLICATION = 'config.wsgi.application'
 #     }
 # }
 
-if os.getenv('DB_ENGINE', 'sqlite') == 'postgres':
+# SQLite par défaut (développement) ; PostgreSQL dès que POSTGRES_DB est renseigné dans .env.
+if os.getenv('POSTGRES_DB'):
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.postgresql',
-            'NAME': os.environ['POSTGRES_DB'],
-            'USER': os.environ['POSTGRES_USER'],
-            'PASSWORD': os.environ['POSTGRES_PASSWORD'],
-            'HOST': os.getenv('POSTGRES_HOST', '127.0.0.1'),
+            'NAME': os.getenv('POSTGRES_DB'),
+            'USER': os.getenv('POSTGRES_USER', 'postgres'),
+            'PASSWORD': os.getenv('POSTGRES_PASSWORD', ''),
+            'HOST': os.getenv('POSTGRES_HOST', 'localhost'),
             'PORT': os.getenv('POSTGRES_PORT', '5432'),
+            'CONN_MAX_AGE': 60,
         }
     }
 else:
@@ -140,7 +144,6 @@ else:
             'NAME': BASE_DIR / 'db.sqlite3',
         }
     }
-
 
 # Password validation
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators

@@ -1,6 +1,4 @@
 import math
-from datetime import timedelta
-
 
 from google import genai
 from google.genai import types
@@ -34,10 +32,15 @@ def articles_du_pic(pic):
 
 def construire_prompt(pic, articles):
     actif = pic.actif
-    lignes = [
-        f"Actif : {actif.nom} ({actif.symbole}), pic de volatilité du {pic.date:%d/%m/%Y}.",
-        f"- Variation du jour : {pourcentage(pic.rendement)} %, soit {pic.z:.1f} fois la volatilité habituelle.",
-    ]
+    if pic.est_pic:
+        lignes = [f"Actif : {actif.nom} ({actif.symbole}), pic de volatilité du {pic.date:%d/%m/%Y}."]
+    else:
+        lignes = [f"Actif : {actif.nom} ({actif.symbole}), journée du {pic.date:%d/%m/%Y} (mouvement non exceptionnel)."]
+    if pic.rendement is not None:
+        variation = f"- Variation du jour : {pourcentage(pic.rendement)} %"
+        if pic.z is not None:
+            variation += f", soit {pic.z:.1f} fois la volatilité habituelle"
+        lignes.append(variation + ".")
     if pic.gap is not None:
         lignes.append(f"- Écart à l'ouverture (gap) : {pourcentage(pic.gap)} %.")
     if pic.z_volume is not None:
@@ -57,7 +60,8 @@ def construire_prompt(pic, articles):
         lignes.append("\nAucun article en base pour cette date.")
 
     lignes.append(
-        "\nExplique en français, en 5 phrases maximum, la cause la plus probable de ce mouvement. "
+        "\nExplique en français, en 5 phrases maximum, la cause la plus probable de ce mouvement "
+        "(si la journée était calme, dis-le et cite ce qui a pu rythmer le marché). "
         "Appuie-toi d'abord sur les articles fournis, complète avec une recherche web sur cette date précise. "
         "N'invente aucun chiffre. Si aucune cause claire n'apparaît, dis-le."
     )
@@ -90,5 +94,8 @@ def expliquer_pic(pic):
         contents=construire_prompt(pic, articles),
         config=types.GenerateContentConfig(tools=[recherche_google]),
     )
+    texte = (reponse.text or "").strip()
+    if not texte:  # réponse bloquée ou vide : on n'enregistre rien, l'appel pourra être retenté
+        raise RuntimeError(f"Réponse vide de Gemini pour {pic.actif.symbole} le {pic.date}")
     sources = [{"titre": a.titre, "url": a.lien} for a in articles] + extraire_sources(reponse)
-    return Explication.objects.create(pic=pic, texte=reponse.text, sources=sources, modele=MODELE)
+    return Explication.objects.create(pic=pic, texte=texte, sources=sources, modele=MODELE)

@@ -1,4 +1,5 @@
 import { ChangeDetectorRef, Component, ElementRef, inject, ViewChild } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { DatePipe, NgClass, NgFor, NgIf } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
@@ -8,8 +9,10 @@ import { Dialog } from 'primeng/dialog';
 import { InputText } from 'primeng/inputtext';
 import { Observable } from 'rxjs';
 
-import type { Actif } from '@/app/models/actif-model';
+import type { Actif, ExplicationPic } from '@/app/models/actif-model';
+import { apiErrorMessage } from '@/app/models/api-errors';
 import { ActifService } from '@/app/pages/service/service/actif-service';
+import { AssistantPont, DemandeAssistant } from './assistant-pont';
 
 type Intention = 'pics' | 'volatilite' | 'actualites' | 'correlations';
 
@@ -26,6 +29,7 @@ interface OptionMessage {
 interface Message {
     auteur: 'user' | 'ia';
     texte: string;
+    html?: string;
     sources?: Source[];
     options?: OptionMessage[];
     heure: Date;
@@ -34,15 +38,72 @@ interface Message {
 /** true si l'API renvoie 0.025 pour 2,5 %, comme dans analyse-actif. */
 const RATIOS_EN_FRACTION = true;
 const SEUIL_SENS = 0.3;
-/** Les pics de l'agent sont journaliers : la fenêtre compte 20 bougies d'un jour. */
+/** La volatilité est calculée sur une fenêtre de 20 bougies d'un jour. */
 const FENETRE = 20;
-const SEUIL_PIC = 2;
-const JOURS_PICS = 400;
 const JOURS_ANALYSE = 90;
 const MAX_ACTIFS_CORRELATION = 10;
+/** Au-delà, ce n'est plus un raccourci mais une question pour l'agent. */
+const MAX_MOTS_COMMANDE = 5;
 const AIDE =
-    'Je n\'ai pas encore de route pour répondre à une question libre. Je peux vous aider avec un symbole, par exemple :\n' +
+    'Vous pouvez aussi utiliser un raccourci avec un symbole, par exemple :\n' +
     '• « pics AAPL »\n• « explique AAPL 2026-10-25 »\n• « volatilité BTC-USD »\n• « corrélation AAPL MSFT »\n• « actualités AAPL »';
+
+function echapper(texte: string): string {
+    return texte.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function enLigne(texte: string): string {
+    return echapper(texte)
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+        .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/__([^_]+)__/g, '<strong>$1</strong>')
+        .replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?!\*)/g, '$1<em>$2</em>')
+        .replace(/`([^`]+)`/g, '<code>$1</code>');
+}
+
+function formater(texte: string): string {
+    const blocs: string[] = [];
+    let liste: { type: 'ul' | 'ol'; items: string[] } | null = null;
+    let paragraphe: string[] = [];
+
+    const fermerParagraphe = () => {
+        if (paragraphe.length) blocs.push(`<p>${paragraphe.join('<br>')}</p>`);
+        paragraphe = [];
+    };
+    const fermerListe = () => {
+        if (liste) blocs.push(`<${liste.type}>${liste.items.map((item) => `<li>${item}</li>`).join('')}</${liste.type}>`);
+        liste = null;
+    };
+
+    for (const brute of (texte ?? '').replace(/\r/g, '').split('\n')) {
+        const ligne = brute.trim();
+        const puce = ligne.match(/^(?:[-*•])\s+(.*)$/);
+        const numero = ligne.match(/^\d+[.)]\s+(.*)$/);
+        const titre = ligne.match(/^#{1,6}\s+(.*)$/);
+
+        if (!ligne) {
+            fermerParagraphe();
+            fermerListe();
+        } else if (puce || numero) {
+            fermerParagraphe();
+            const type = puce ? 'ul' : 'ol';
+            if (liste && liste.type !== type) fermerListe();
+            liste ??= { type, items: [] };
+            liste.items.push(enLigne((puce ?? numero)![1]));
+        } else if (titre) {
+            fermerParagraphe();
+            fermerListe();
+            blocs.push(`<p class="titre">${enLigne(titre[1])}</p>`);
+        } else {
+            fermerListe();
+            paragraphe.push(enLigne(ligne));
+        }
+    }
+    fermerParagraphe();
+    fermerListe();
+    return blocs.join('');
+}
 
 function ilYa(jours: number): string {
     return new Date(Date.now() - jours * 86400000).toISOString();
@@ -77,9 +138,53 @@ export class AssistantAi {
         { id: 'correlations', titre: 'Corrélations', sousTitre: 'Liens entre actifs', icone: 'pi-sitemap', couleur: 'text-purple-500', question: 'Corrélations entre actifs' }
     ];
 
+    /** L'historique n'est chargé qu'à la première ouverture. */
+    private historiqueCharge = false;
+
+    constructor() {
+        // Une page (ex. le graphique du détail d'un actif) peut poser une question : l'assistant s'ouvre et répond.
+        inject(AssistantPont)
+            .demandes$.pipe(takeUntilDestroyed())
+            .subscribe((demande) => this.recevoir(demande));
+    }
+
+    private recevoir(demande: DemandeAssistant): void {
+        if (!this.ouvert) this.basculer();
+        if (this.enCours) {
+            this.ajouter({ auteur: 'ia', texte: 'Je termine la réponse en cours ; reposez la question dans un instant.' });
+            return;
+        }
+        this.vue = 'chat';
+        this.ajouter({ auteur: 'user', texte: demande.affichage });
+        this.enCours = true;
+        this.questionLibre(demande.question, demande.symboles);
+    }
+
     basculer(): void {
         this.ouvert = !this.ouvert;
+        if (this.ouvert && !this.historiqueCharge) this.chargerHistorique();
         if (this.ouvert && this.vue === 'chat') this.defiler();
+    }
+
+    private chargerHistorique(): void {
+        this.historiqueCharge = true;
+        this.actifService.getHistorique().subscribe({
+            next: (historique) => {
+                if (!historique.length) return;
+                const anciens: Message[] = historique.map((m) => ({
+                    auteur: m.role === 'user' ? 'user' : 'ia',
+                    texte: m.contenu,
+                    html: m.role === 'user' ? undefined : formater(m.contenu),
+                    heure: new Date(m.dateCreation)
+                }));
+                this.messages = [...anciens, ...this.messages];
+                this.vue = 'chat';
+                this.cdr.markForCheck();
+                this.defiler();
+            },
+            // Sans historique, l'assistant reste utilisable : on réessaiera à la prochaine ouverture.
+            error: () => (this.historiqueCharge = false)
+        });
     }
 
     onAction(id: string): void {
@@ -104,22 +209,27 @@ export class AssistantAi {
         });
     }
 
-    /** Choisit la route de l'API d'après le symbole, la date et les mots de la question. */
+    /** Choisit la route de l'API d'après le symbole, la date et les mots de la question.
+     *  Sans mot-clé de raccourci, la question part à l'agent LLM. */
     private traiter(question: string, actifs: Actif[], choisie?: Intention): void {
         const symboles = this.trouverSymboles(question, actifs);
         const jour = this.trouverJour(question);
-        const intention = choisie ?? this.trouverIntention(question) ?? this.attente;
         const contexte = this.actifDeLaPage(actifs);
+        // Un bouton ou une réponse à « De quel actif ? » est toujours une commande ; une phrase libre part à l'agent.
+        const commande = !!choisie || !!this.attente || this.estCommande(question);
+        const intention = commande ? (choisie ?? this.trouverIntention(question) ?? this.attente) : null;
         this.attente = null;
 
-        if (jour && (symboles[0] ?? contexte)) {
+        if (!commande) {
+            this.questionLibre(question, symboles.length ? symboles : contexte ? [contexte] : []);
+        } else if (jour && (symboles[0] ?? contexte)) {
             this.expliquer(symboles[0] ?? contexte!, jour);
-        } else if (intention === 'correlations' || symboles.length >= 2) {
+        } else if (!intention) {
+            this.questionLibre(question, symboles.length ? symboles : contexte ? [contexte] : []);
+        } else if (intention === 'correlations') {
             this.correlations(symboles);
         } else if (intention === 'actualites') {
             this.actualites(symboles[0] ?? contexte);
-        } else if (!intention && !symboles.length) {
-            this.repondre(AIDE);
         } else if (!symboles[0] && !contexte) {
             this.attente = intention ?? 'pics';
             this.repondre('De quel actif s\'agit-il ? Indiquez son symbole, par exemple AAPL.');
@@ -130,18 +240,30 @@ export class AssistantAi {
         }
     }
 
+    /** Question sans raccourci : l'agent LLM répond avec le contexte des portefeuilles de l'utilisateur. */
+    private questionLibre(question: string, symboles: string[]): void {
+        this.actifService.envoyerMessage({ message: question, ...(symboles.length ? { symboles } : {}) }).subscribe({
+            next: (reponse) =>
+                this.repondre(reponse.reponse, {
+                    sources: (reponse.sources ?? []).map((s) => ({ texte: s.titre || s.url, lien: s.url || undefined }))
+                }),
+            error: (erreur: unknown) => this.repondre(`${apiErrorMessage(erreur, 'L\'assistant n\'a pas pu répondre.')}\n\n${AIDE}`)
+        });
+    }
+
+    /** Pics enregistrés en base : ce sont ceux que l'agent sait expliquer. */
     private pics(symbole: string): void {
-        this.charger(this.actifService.getPics(symbole, '1j', FENETRE, SEUIL_PIC, ilYa(JOURS_PICS)), ({ pics }) => {
-            const recents = [...(pics ?? [])].sort((a, b) => b.horodatage_max.localeCompare(a.horodatage_max)).slice(0, 5);
+        this.charger(this.actifService.getPicsJournaliers({ symbole }), (pics) => {
+            const recents = pics.slice(0, 5);
             if (!recents.length) {
-                this.repondre(`Aucun mouvement inhabituel trouvé pour ${symbole} sur la dernière année.`);
+                this.repondre(`Aucun pic journalier enregistré pour ${symbole}.`);
                 return;
             }
             this.repondre(`Derniers pics de ${symbole}. Lequel voulez-vous expliquer ?`, {
-                options: recents.map((pic) => {
-                    const jour = new Date(pic.horodatage_max).toISOString().slice(0, 10);
-                    return { label: `${jour} (${this.pourcent(pic.variation_prix)})`, action: () => this.demanderExplication(symbole, jour) };
-                })
+                options: recents.map((pic) => ({
+                    label: `${pic.date} (${pic.variation === null ? '—' : `${pic.variation.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} %`})${pic.explication_disponible ? ' ✓' : ''}`,
+                    action: () => this.demanderExplication(symbole, pic.date)
+                }))
             });
         });
     }
@@ -196,7 +318,7 @@ export class AssistantAi {
                     } else {
                         const n = Number(valeur);
                         const sens = n >= SEUIL_SENS ? 'même sens' : n <= -SEUIL_SENS ? 'sens opposés' : 'pas de lien net';
-                        lignes.push(`• ${a} / ${b} : ${sens} (${n.toFixed(2)})`);
+                        lignes.push(`• ${a} / ${b} : ${sens} (${n.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`);
                     }
                 }
             });
@@ -240,6 +362,11 @@ export class AssistantAi {
         return trouves;
     }
 
+    /** Raccourci : « pics AAPL », « volatilité BTC-USD », « corrélation AAPL MSFT ». Une vraie question (« ? », phrase longue) va à l'agent. */
+    private estCommande(question: string): boolean {
+        return !question.includes('?') && question.trim().split(/\s+/).length <= MAX_MOTS_COMMANDE;
+    }
+
     private trouverJour(question: string): string | null {
         const iso = question.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
         if (iso) return iso[0];
@@ -262,27 +389,16 @@ export class AssistantAi {
         return actifs.find((a) => a.symbole === segment)?.symbole ?? null;
     }
 
-    /** L'API envoie les sources en un seul texte : liste JSON, ou une source par ligne. */
-    private lireSources(texte: string | null | undefined): Source[] {
-        const brut = texte?.trim();
-        if (!brut) return [];
-
-        let liste: unknown[] = brut.split(/\r?\n/);
-        try {
-            const donnees: unknown = JSON.parse(brut);
-            if (Array.isArray(donnees)) liste = donnees;
-        } catch {
-            // Ce n'est pas du JSON : on garde le découpage par ligne.
-        }
-        return liste
-            .map((s) => String(s).trim())
-            .filter(Boolean)
-            .map((s) => (/^https?:\/\//i.test(s) ? { texte: s, lien: s } : { texte: s }));
+    /** L'API envoie les sources sous forme de liste { titre, url }. */
+    private lireSources(sources: ExplicationPic['sources'] | null | undefined): Source[] {
+        return (sources ?? [])
+            .filter((s) => s?.url || s?.titre)
+            .map((s) => ({ texte: s.titre || s.url, lien: s.url || undefined }));
     }
 
     private pourcent(valeur: unknown): string {
         const n = valeur === null || valeur === undefined || valeur === '' ? NaN : Number(valeur);
-        return Number.isFinite(n) ? `${(RATIOS_EN_FRACTION ? n * 100 : n).toFixed(2)} %` : '—';
+        return Number.isFinite(n) ? `${(RATIOS_EN_FRACTION ? n * 100 : n).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} %` : '—';
     }
 
     private repondre(texte: string, extra: Pick<Message, 'sources' | 'options'> = {}): void {
@@ -290,8 +406,24 @@ export class AssistantAi {
         this.ajouter({ auteur: 'ia', texte, ...extra });
     }
 
+    choisirOption(message: Message, option: OptionMessage): void {
+        if (this.enCours) return;
+        message.options = undefined;
+        option.action();
+    }
+
+    domaine(lien: string | undefined): string {
+        if (!lien) return '';
+        try {
+            return new URL(lien).hostname.replace(/^www\./, '');
+        } catch {
+            return '';
+        }
+    }
+
     private ajouter(message: Omit<Message, 'heure'>): void {
-        this.messages.push({ ...message, heure: new Date() });
+        const html = message.auteur === 'ia' ? formater(message.texte) : undefined;
+        this.messages.push({ ...message, html, heure: new Date() });
         this.cdr.markForCheck();
         this.defiler();
     }
