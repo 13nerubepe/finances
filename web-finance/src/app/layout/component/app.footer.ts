@@ -4,7 +4,10 @@ import { Component } from '@angular/core';
     standalone: true,
     selector: 'app-footer',
     template: `<div class="layout-footer">
-        MEFA · Suivi et analyse de la volatilité des marchés
+        <span class="font-bold text-primary">MEFA</span>
+        <span class="text-muted-color">· Suivi et analyse des marchés financiers · © {{ annee }}</span>
     </div>`
 })
-export class AppFooter {}
+export class AppFooter {
+    readonly annee = new Date().getFullYear();
+}

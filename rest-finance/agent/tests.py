@@ -92,3 +92,77 @@ class MemoireTests(TestCase):
         contexte_conversation(self.user)
         self.assertEqual(faux_resumer.call_count, 2)
         self.assertEqual(faux_resumer.call_args.args[0], "Résumé : AAPL a chuté le 31/07 (z = -4,1).")
+
+
+class ExplicationPicTests(APITestCase):
+    def setUp(self):
+        from datetime import date
+
+        from marches.models import Actif, IndicateurJournalier
+
+        self.client.force_authenticate(User.objects.create_user(telephone="690000001", password="x", nom="A", prenom="B"))
+        aapl = Actif.objects.create(symbole="AAPL", nom="Apple Inc.")
+        IndicateurJournalier.objects.create(actif=aapl, date=date(2026, 7, 31), rendement=-0.09, z=-4.1, est_pic=True)
+
+    def demander(self, jour="2026-07-31"):
+        return self.client.get(reverse("explication-pic", args=["AAPL", jour]))
+
+    @patch("agent.views.expliquer_pic", side_effect=ValueError("No API key was provided."))
+    def test_cle_google_absente_renvoie_503(self, _faux):
+        reponse = self.demander()
+        self.assertEqual(reponse.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertIn("GOOGLE_API_KEY", reponse.data["detail"])
+
+    @patch("agent.views.expliquer_pic", side_effect=RuntimeError("Réponse vide de Gemini"))
+    def test_panne_de_l_ia_renvoie_un_message_simple(self, _faux):
+        reponse = self.demander()
+        self.assertEqual(reponse.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertNotIn("Gemini", reponse.data["detail"])
+
+    def test_jour_sans_indicateur_renvoie_404(self):
+        self.assertEqual(self.demander("2026-07-30").status_code, status.HTTP_404_NOT_FOUND)
+
+    @patch("agent.views.expliquer_pic")
+    def test_un_jour_sans_pic_peut_etre_explique(self, faux):
+        from datetime import date
+
+        from marches.models import Actif, IndicateurJournalier
+
+        IndicateurJournalier.objects.create(
+            actif=Actif.objects.get(symbole="AAPL"), date=date(2026, 7, 30), rendement=0.004, z=0.5, est_pic=False
+        )
+        faux.return_value = type("E", (), {"texte": "RAS", "sources": [], "modele": "m"})()
+        with patch("agent.views.ExplicationSerializer") as serial:
+            serial.return_value.data = {"texte": "RAS"}
+            self.assertEqual(self.demander("2026-07-30").status_code, status.HTTP_200_OK)
+
+
+class CoursAutourDUneHeureTests(TestCase):
+    def setUp(self):
+        from datetime import datetime, timedelta, timezone
+
+        from marches.models import Actif, CoursHistorique
+
+        aapl = Actif.objects.create(symbole="AAPL", nom="Apple Inc.")
+        debut = datetime(2026, 11, 6, 10, 0, tzinfo=timezone.utc)
+        for i, close in enumerate([100.0, 101.0, 95.0, 96.0]):
+            CoursHistorique.objects.create(
+                actif=aapl, horodatage=debut + timedelta(hours=i), open=close, high=close, low=close, close=close, volume=10
+            )
+
+    def appeler(self, **arguments):
+        from .outils import cours_autour_d_une_heure
+
+        return cours_autour_d_une_heure.invoke(arguments)
+
+    def test_bougies_autour_du_moment_avec_variations(self):
+        texte = self.appeler(symbole="aapl", moment="2026-11-06T12:00", heures=2)
+        self.assertIn("12:00 : ouverture 95.0", texte)
+        self.assertIn("variation -5.94 %, volume 10  <- moment demandé", texte)
+        self.assertIn("10:00 : ouverture 100.0, haut 100.0, bas 100.0, clôture 100.0, variation n/d,", texte)
+        self.assertIn("Variation sur la fenêtre : -4.0 %.", texte)
+
+    def test_actif_ou_moment_invalide(self):
+        self.assertIn("Actif inconnu", self.appeler(symbole="XXX", moment="2026-11-06T12:00"))
+        self.assertIn("format", self.appeler(symbole="AAPL", moment="hier"))
+        self.assertIn("Aucun cours horaire", self.appeler(symbole="AAPL", moment="2026-01-01T12:00"))

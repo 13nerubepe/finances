@@ -10,7 +10,9 @@ import { Dialog } from 'primeng/dialog';
 import { MultiSelect } from 'primeng/multiselect';
 import { Select } from 'primeng/select';
 import { TableModule } from 'primeng/table';
+import { InputText } from 'primeng/inputtext';
 import { Tag } from 'primeng/tag';
+import { Tooltip } from 'primeng/tooltip';
 
 import {
     AreaSeries,
@@ -31,6 +33,8 @@ import type { IChartApi, ISeriesApi, MouseEventParams, SeriesType, UTCTimestamp 
 import type { Actif, Bougie, ExplicationPic, FiltresCours, HistoricalPrice } from '@/app/models/actif-model';
 import { ActifService } from '@/app/pages/service/service/actif-service';
 import { AnalyseActif } from '@/app/pages/commons/analyse-actif/analyse-actif';
+import { AssistantPont } from '@/app/pages/commons/assistant-ai/assistant-pont';
+import { AnalyseCroiseeComponent } from '@/app/pages/commons/analyse-croisee/analyse-croisee';
 
 type TypeGraphe = 'candle' | 'line' | 'area' | 'bar' | 'baseline';
 type ModeGraphe = 'cours' | 'base100';
@@ -90,7 +94,7 @@ const COULEUR_BAISSE = '#f23645';
 const COULEUR_MM20 = '#f7a600';
 const COULEUR_MM50 = '#ab47bc';
 const COULEUR_PIC = '#f7a600';
-/** Les pics de l'agent sont journaliers : un an couvre toutes les périodes du graphique. */
+/** Les pics sont journaliers : un peu plus d'un an couvre toutes les périodes du graphique. */
 const JOURS_PICS = 400;
 
 const STATS_VIDES: StatsActif = { perf: null, volatilite: null, ouverture: null, haut: null, bas: null, dernier: null, volume: null };
@@ -98,7 +102,7 @@ const STATS_VIDES: StatsActif = { perf: null, volatilite: null, ouverture: null,
 @Component({
     selector: 'app-detail-actif',
     standalone: true,
-    imports: [CommonModule, FormsModule, Button, Dialog, MultiSelect, Select, TableModule, Tag, AnalyseActif],
+    imports: [CommonModule, FormsModule, Button, Dialog, InputText, MultiSelect, Select, TableModule, Tag, Tooltip, AnalyseActif, AnalyseCroiseeComponent],
     templateUrl: './detail-actif.html',
     styleUrl: './detail-actif.scss'
 })
@@ -132,6 +136,14 @@ export class DetailActif implements OnInit, AfterViewInit, OnDestroy {
         { label: '1A', value: 8760 }
     ];
 
+    /** Dates précises choisies par l'utilisateur (AAAA-MM-JJ, UTC) ; null = période prédéfinie. */
+    plageDates: { debut: string; fin: string } | null = null;
+    saisieDates = false;
+    dateDebutSaisie = '';
+    dateFinSaisie = '';
+    erreurDates = '';
+    readonly aujourdhui = new Date().toISOString().slice(0, 10);
+
     // Graphique
     mode: ModeGraphe = 'cours';
     typeGraphe: TypeGraphe = 'candle';
@@ -153,9 +165,19 @@ export class DetailActif implements OnInit, AfterViewInit, OnDestroy {
     fenetreSymbole = '';
     fenetreJour = '';
     fenetreAvecPic = false;
+    // Analyse croisée (volatilité, pics, marché, corrélations, actualités, listes) d'un jour
+    analyseVisible = false;
+    analyseSymbole = '';
+    analyseJour = '';
+
+    /** Moment cliqué sur le graphique (UTC) et bougie correspondante, s'il y en a une. */
+    fenetreMoment: Date | null = null;
+    fenetreBougie: { ouverture: number; cloture: number; variation: number | null } | null = null;
     explication: ExplicationPic | null = null;
     explicationEnCours = false;
     explicationErreur = '';
+    /** 404 : réessayer ne changera rien, aucun indicateur n'existe pour ce jour. */
+    erreurSansReessai = false;
 
     private readonly tousLesTypes: { label: string; value: TypeGraphe; ohlc: boolean }[] = [
         { label: 'Chandeliers', value: 'candle', ohlc: true },
@@ -188,7 +210,8 @@ export class DetailActif implements OnInit, AfterViewInit, OnDestroy {
     constructor(
         private actifService: ActifService,
         private route: ActivatedRoute,
-        private cdr: ChangeDetectorRef
+        private cdr: ChangeDetectorRef,
+        private assistant: AssistantPont
     ) {
         this.typesGraphe = this.tousLesTypes;
     }
@@ -358,11 +381,55 @@ export class DetailActif implements OnInit, AfterViewInit, OnDestroy {
 
     changerPeriode(value: number): void {
         this.periode = value;
+        this.plageDates = null;
+        this.saisieDates = false;
         this.demanderComparaison();
     }
 
     get periodeLabel(): string {
+        if (this.plageDates) return `du ${this.dateCourte(this.plageDates.debut)} au ${this.dateCourte(this.plageDates.fin)}`;
         return this.periodes.find((p) => p.value === this.periode)?.label ?? '';
+    }
+
+    /** Ouvre ou ferme la saisie des dates, préremplie avec la période affichée. */
+    basculerSaisieDates(): void {
+        this.saisieDates = !this.saisieDates;
+        this.erreurDates = '';
+        if (this.saisieDates && !this.plageDates) {
+            this.dateFinSaisie = this.aujourdhui;
+            this.dateDebutSaisie = this.formaterDate(new Date(Date.now() - this.periode * 3600000));
+        }
+    }
+
+    appliquerDates(): void {
+        const debut = this.dateDebutSaisie;
+        const fin = this.dateFinSaisie;
+        if (!debut || !fin) {
+            this.erreurDates = 'Choisissez une date de début et une date de fin.';
+            return;
+        }
+        if (debut > fin) {
+            this.erreurDates = 'La date de début doit précéder la date de fin.';
+            return;
+        }
+        if (fin > this.aujourdhui) {
+            this.erreurDates = "La date de fin ne peut pas dépasser aujourd'hui.";
+            return;
+        }
+        this.erreurDates = '';
+        this.plageDates = { debut, fin };
+        this.saisieDates = false;
+        this.demanderComparaison();
+    }
+
+    /** Durée affichée en heures, pour choisir le format des dates (avec l'heure sous une semaine). */
+    private get dureeHeures(): number {
+        if (!this.plageDates) return this.periode;
+        return (Date.parse(`${this.plageDates.fin}T23:59:59Z`) - Date.parse(`${this.plageDates.debut}T00:00:00Z`)) / 3600000;
+    }
+
+    private dateCourte(jour: string): string {
+        return new Date(`${jour}T00:00:00Z`).toLocaleDateString('fr-FR', { timeZone: 'UTC' });
     }
 
     changerMode(mode: ModeGraphe): void {
@@ -413,19 +480,22 @@ export class DetailActif implements OnInit, AfterViewInit, OnDestroy {
     private chargerHistoriques() {
         const actifsSelectionnes = [...this.selection];
         const maintenant = Date.now();
-        const debutExact = maintenant - this.periode * 3600000;
+        const plage = this.plageDates;
+        // Dates précises : du début du premier jour à la fin du dernier jour (UTC).
+        const debutExact = plage ? Date.parse(`${plage.debut}T00:00:00Z`) : maintenant - this.periode * 3600000;
+        const finExact = plage ? Date.parse(`${plage.fin}T23:59:59.999Z`) : Infinity;
 
         // L'API reçoit des jours entiers, avec une marge d'un jour de chaque côté.
         // creerSerie coupe ensuite à l'heure exacte, ce qui fait marcher 1H et 6H.
         const debut = this.formaterDate(new Date(debutExact - 86400000));
-        const fin = this.formaterDate(new Date(maintenant + 86400000));
+        const fin = this.formaterDate(new Date((plage ? finExact : maintenant) + 86400000));
 
         // Une erreur sur un actif ne doit pas faire disparaître les autres.
         const requetes = actifsSelectionnes.map((actif) => {
             const filtres: FiltresCours = { actif: actif.symbole, debut, fin };
 
             return this.actifService.getAllAssetHistory(filtres).pipe(
-                map((response: any) => this.creerSerie(actif, response.results ?? response, false, debutExact)),
+                map((response: any) => this.creerSerie(actif, response.results ?? response, false, debutExact, finExact)),
                 catchError((err) => {
                     console.error(`Erreur d'historique pour ${actif.symbole} :`, err);
                     return of(this.creerSerie(actif, [], true));
@@ -436,13 +506,13 @@ export class DetailActif implements OnInit, AfterViewInit, OnDestroy {
         return forkJoin(requetes);
     }
 
-    private creerSerie(actif: Actif, cours: HistoricalPrice[], enErreur: boolean, debutExact = 0): SerieActif {
+    private creerSerie(actif: Actif, cours: HistoricalPrice[], enErreur: boolean, debutExact = 0, finExact = Infinity): SerieActif {
         const parTemps = new Map<number, Bougie>();
 
         for (const c of cours) {
             const close = this.nombre(c.close);
             const secondes = Math.floor(new Date(c.horodatage).getTime() / 1000);
-            if (close === null || Number.isNaN(secondes) || secondes * 1000 < debutExact) continue;
+            if (close === null || Number.isNaN(secondes) || secondes * 1000 < debutExact || secondes * 1000 > finExact) continue;
 
             parTemps.set(secondes, {
                 time: secondes as UTCTimestamp,
@@ -644,6 +714,12 @@ export class DetailActif implements OnInit, AfterViewInit, OnDestroy {
     }
 
     /** Valeur signée : « +1,25 % », ou « — » si la donnée manque. */
+    /** Pourcentage non signé (volatilité, amplitude), toujours avec 2 décimales. */
+    formaterPourcent(valeur: number | null | undefined): string {
+        if (valeur === null || valeur === undefined) return '—';
+        return `${valeur.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} %`;
+    }
+
     formaterVariation(valeur: number | null, suffixe = ' %'): string {
         if (valeur === null) return '—';
         const signe = valeur > 0 ? '+' : '';
@@ -772,11 +848,12 @@ export class DetailActif implements OnInit, AfterViewInit, OnDestroy {
             return;
         }
 
-        const debut = new Date(Date.now() - JOURS_PICS * 86400000).toISOString();
+        const debut = new Date(Date.now() - JOURS_PICS * 86400000).toISOString().slice(0, 10);
+        // Mêmes pics que la cloche et l'assistant : ce sont ceux que l'agent sait expliquer.
         const sub = this.actifService
-            .getPics(symbole, '1j', 20, 2, debut)
+            .getPicsJournaliers({ symbole, debut })
             .pipe(
-                map((reponse): PicGraphique[] => reponse.pics ?? []),
+                map((pics): PicGraphique[] => pics.map((pic) => ({ debut: pic.date, fin: pic.date, horodatage_max: pic.date }))),
                 catchError(() => of([] as PicGraphique[]))
             )
             .subscribe((pics) => {
@@ -823,25 +900,41 @@ export class DetailActif implements OnInit, AfterViewInit, OnDestroy {
         const jour = this.jourDe(secondes);
         const pic = (this.picsParSymbole.get(symbole) ?? []).find((p) => p.debut.slice(0, 10) <= jour && jour <= p.fin.slice(0, 10));
 
-        this.preparerFenetre(symbole, pic ? this.jourDe(new Date(pic.horodatage_max).getTime() / 1000) : jour, !!pic);
+        this.preparerFenetre(symbole, pic ? this.jourDe(new Date(pic.horodatage_max).getTime() / 1000) : jour, !!pic, secondes);
+    }
+
+    /** Bougie cliquée et sa variation par rapport à la bougie précédente. */
+    private bougieA(secondes: number): { ouverture: number; cloture: number; variation: number | null } | null {
+        const points = this.serieReference?.points ?? [];
+        const i = points.findIndex((p) => p.time === secondes);
+        if (i < 0) return null;
+        const precedente = i > 0 ? points[i - 1].close : null;
+        return {
+            ouverture: points[i].open,
+            cloture: points[i].close,
+            variation: precedente ? ((points[i].close - precedente) / precedente) * 100 : null
+        };
     }
 
     /** Bouton « Expliquer ce pic » de l'onglet Mouvements inhabituels. */
     expliquerPic(horodatage: string): void {
         const symbole = this.reference?.symbole;
-        if (symbole) this.preparerFenetre(symbole, this.jourDe(new Date(horodatage).getTime() / 1000), true);
+        if (symbole) this.preparerFenetre(symbole, this.jourDe(new Date(horodatage).getTime() / 1000), true, new Date(horodatage).getTime() / 1000);
     }
 
-    private preparerFenetre(symbole: string, jour: string, avecPic: boolean): void {
+    private preparerFenetre(symbole: string, jour: string, avecPic: boolean, secondes?: number): void {
         // La fenêtre ne peut pas s'afficher par-dessus le plein écran.
         if (document.fullscreenElement) document.exitFullscreen();
 
         this.fenetreSymbole = symbole;
         this.fenetreJour = jour;
         this.fenetreAvecPic = avecPic;
+        this.fenetreMoment = secondes ? new Date(secondes * 1000) : null;
+        this.fenetreBougie = secondes ? this.bougieA(secondes) : null;
         this.fenetreVisible = true;
         this.explication = null;
         this.explicationErreur = '';
+        this.erreurSansReessai = false;
         this.explicationEnCours = false;
         this.requeteExplication?.unsubscribe();
 
@@ -873,10 +966,53 @@ export class DetailActif implements OnInit, AfterViewInit, OnDestroy {
                 error: (erreur: HttpErrorResponse) => {
                     console.error("Erreur de l'agent :", erreur.status, erreur.url, erreur.error);
                     this.explicationErreur = this.messageAgent(erreur);
+                    this.erreurSansReessai = erreur.status === 404;
                     this.explicationEnCours = false;
                     this.cdr.markForCheck();
                 }
             });
+    }
+
+    /** Ouvre l'analyse croisée de l'actif de référence : jour donné, ou dernier jour coté par défaut. */
+    ouvrirAnalyse(jour?: string): void {
+        const actif = this.reference;
+        if (!actif) return;
+        const points = this.serieReference?.points ?? [];
+        const dernierJour = points.length ? this.jourDe(points[points.length - 1].time) : new Date().toISOString().slice(0, 10);
+        this.analyseSymbole = actif.symbole;
+        this.analyseJour = jour ?? dernierJour;
+        this.fenetreVisible = false;
+        this.analyseVisible = true;
+        this.cdr.markForCheck();
+    }
+
+    /** Envoie le moment cliqué (et l'explication déjà obtenue) à l'assistant, qui l'analyse et conseille. */
+    demanderAssistant(): void {
+        const actif = this.reference;
+        if (!actif) return;
+
+        const moment = this.fenetreMoment;
+        const quand = moment
+            ? `le ${moment.toLocaleDateString('fr-FR', { timeZone: 'UTC' })} à ${moment.toLocaleTimeString('fr-FR', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' })} UTC`
+            : `le ${new Date(this.fenetreJour).toLocaleDateString('fr-FR', { timeZone: 'UTC' })}`;
+        const lignes = [`Explique le mouvement de ${actif.nom} (${this.fenetreSymbole}) ${quand}, puis conseille-moi.`];
+
+        const bougie = this.fenetreBougie;
+        if (bougie) {
+            const variation = bougie.variation === null ? 'inconnue' : this.formaterVariation(bougie.variation);
+            lignes.push(`Bougie cliquée : ouverture ${this.formaterPrix(bougie.ouverture)}, clôture ${this.formaterPrix(bougie.cloture)}, variation ${variation} par rapport à la bougie précédente.`);
+        }
+        if (this.explication?.texte) lignes.push(`Explication déjà obtenue pour cette journée : ${this.explication.texte}`);
+        if (moment) lignes.push(`Utilise cours_autour_d_une_heure avec moment=${moment.toISOString().slice(0, 16)}, puis indicateurs_du_jour pour le ${this.fenetreJour}.`);
+        else lignes.push(`Utilise indicateurs_du_jour pour le ${this.fenetreJour}.`);
+        lignes.push("Termine par les points à surveiller et ce que cela implique pour mes listes d'actifs.");
+
+        this.fenetreVisible = false;
+        this.assistant.demander({
+            affichage: `Expliquer le mouvement de ${this.fenetreSymbole} ${quand} et me conseiller`,
+            question: lignes.join('\n'),
+            symboles: [this.fenetreSymbole]
+        });
     }
 
     /** Affiche la raison donnée par le serveur, pour distinguer une absence de données d'une panne. */
@@ -885,26 +1021,16 @@ export class DetailActif implements OnInit, AfterViewInit, OnDestroy {
 
         if (erreur.status === 0) return 'Le serveur ne répond pas. Vérifie que Django est lancé.';
         if (erreur.status === 401 || erreur.status === 403) return `Accès refusé à l'agent : reconnecte-toi.${detail}`;
-        if (erreur.status === 404) return `L'agent a bien été appelé, mais il n'a pas de données pour ce jour.${detail}`;
+        if (erreur.status === 404) return "Les indicateurs de cette journée ne sont pas encore calculés (ils le sont chaque nuit) ou il n'y a pas eu de cotation ce jour-là.";
+        if (erreur.status === 503) return `L'IA est momentanément indisponible. Réessayez plus tard.${detail}`;
         return `L'agent a répondu par une erreur ${erreur.status}.${detail}`;
     }
 
-    /** L'API envoie les sources en un seul texte : liste JSON, ou une source par ligne. */
-    get sourcesExplication(): { texte: string; lien: boolean }[] {
-        const texte = this.explication?.sources?.trim() ?? '';
-        if (!texte) return [];
-
-        let liste: unknown[] = texte.split(/\r?\n/);
-        try {
-            const donnees: unknown = JSON.parse(texte);
-            if (Array.isArray(donnees)) liste = donnees;
-        } catch {
-            // Ce n'est pas du JSON : on garde le découpage par ligne.
-        }
-        return liste
-            .map((s) => String(s).trim())
-            .filter(Boolean)
-            .map((s) => ({ texte: s, lien: /^https?:\/\//i.test(s) }));
+    /** L'API envoie les sources sous forme de liste { titre, url } (articles puis recherche web). */
+    get sourcesExplication(): { texte: string; url: string }[] {
+        return (this.explication?.sources ?? [])
+            .filter((s) => s?.url || s?.titre)
+            .map((s) => ({ texte: s.titre || s.url, url: s.url }));
     }
 
     private dessinerCours(): void {
@@ -1068,7 +1194,7 @@ export class DetailActif implements OnInit, AfterViewInit, OnDestroy {
                     month: 'short',
                     year: 'numeric',
                     // Heure seulement pour les courtes périodes, en UTC comme l'axe du graphique.
-                    ...(this.periode <= 168 ? { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' } : {})
+                    ...(this.dureeHeures <= 168 ? { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' } : {})
                 }),
                 open: point.open,
                 high: point.high,

@@ -28,9 +28,8 @@ export class AppMenu {
                 items: [
                     { label: 'Dashboard', icon: 'pi pi-fw pi-home', routerLink: ['/'] },
                     { label: 'Actif', icon: 'pi pi-fw pi-chart-line', routerLink: ['/actifs'] },
-                    // { label: 'Analyse de volatilité', icon: 'pi pi-fw pi-home', routerLink: ['/volatile'] },
+                    // { label: 'Portefeuilles', icon: 'pi pi-fw pi-briefcase', routerLink: ['/portefeuilles'] },
                     // ANALYSE DE LA VOLATILITE
-                    // { label: 'Analyse de volatilité', icon: 'pi pi-fw pi-home', routerLink: ['/comparaison'] },
                     { label: 'Actualités', icon: 'pi pi-fw pi-globe', routerLink: ['/actualités'] },
                 ]
             },

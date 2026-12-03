@@ -12,7 +12,7 @@ describe('DetailActif', () => {
     beforeEach(async () => {
         await TestBed.configureTestingModule({
             imports: [DetailActif],
-            providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()]
+            providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])]
         }).compileComponents();
 
         fixture = TestBed.createComponent(DetailActif);
