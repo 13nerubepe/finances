@@ -11,9 +11,18 @@ definir() {  # definir NOM VALEUR : remplace la ligne NOM=... du fichier de secr
   echo "$1=$2" >> "$SECRETS"
 }
 
+sans_doublon() {  # le terminal web d'AWS colle parfois deux fois le même texte : on n'en garde qu'un
+  local texte="$1" moitie=$(( ${#1} / 2 ))
+  if [ $(( ${#texte} % 2 )) -eq 0 ] && [ "$moitie" -gt 0 ] && [ "${texte:0:moitie}" = "${texte:moitie}" ]; then
+    echo "(collage en double détecté et corrigé)" >&2
+    texte="${texte:0:moitie}"
+  fi
+  printf '%s' "$texte"
+}
+
 read -rsp "Colle la clé de l'API Claude (CLAUDE_API_KEY) puis appuie sur Entrée : " CLE
 echo
-CLE=$(printf '%s' "$CLE" | tr -d '[:space:]')
+CLE=$(sans_doublon "$(printf '%s' "$CLE" | tr -d '[:space:]')")
 
 if [ -z "$CLE" ]; then
   echo "Aucune clé saisie : rien n'a changé."
@@ -25,9 +34,9 @@ if ! [[ "$CLE" =~ ^[A-Za-z0-9_.-]+$ ]]; then
 fi
 
 read -rp "Adresse de l'API (ENPOINT), facultative. Appuie sur Entrée pour l'adresse officielle d'Anthropic : " ADRESSE
-ADRESSE=$(printf '%s' "$ADRESSE" | tr -d '[:space:]')
-if [ -n "$ADRESSE" ] && ! [[ "$ADRESSE" =~ ^https://[^[:space:]\"]+$ ]]; then
-  echo "L'adresse doit commencer par https:// : rien n'a changé."
+ADRESSE=$(sans_doublon "$(printf '%s' "$ADRESSE" | tr -d '[:space:]')")
+if [ -n "$ADRESSE" ] && ! [[ "$ADRESSE" =~ ^https://[^[:space:]\"]+$ && "${ADRESSE:8}" != *https://* ]]; then
+  echo "L'adresse doit commencer par https:// (une seule fois) : rien n'a changé."
   exit 1
 fi
 
